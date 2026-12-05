@@ -16,7 +16,8 @@ const BASE_LISTS = [
   {id:'bunnings', n:'Bunnings & DIY', e:'🔨', pat:'sage', sub:'Hardware, garden and fix-it jobs'},
   {id:'clothes', n:'Clothes', e:'👕', pat:'peri', sub:'For each of you, with sizes'},
   {id:'kids', n:'Kids', e:'🧸', pat:'pink', sub:'Toys, school bits and nappies'},
-  {id:'gifts', n:'Gifts', e:'🎁', pat:'wine', sub:'Secret: only you can see this', secret:true}
+  {id:'gifts', n:'Gifts', e:'🎁', pat:'wine', sub:'Secret: only you can see this', secret:true},
+  {id:'wish', n:'Wishlist', e:'✨', pat:'terra', sub:'Save it, wait, then decide', secret:true}
 ];
 // Your own lists: shared ones in shop_meta/lists, secret ones in your private ~shop_meta/lists
 let LISTS = BASE_LISTS.slice(), CUSTOM_SHARED = [], CUSTOM_MINE = [];
@@ -111,7 +112,7 @@ function go(v, extra){ view = v; if(v==='list') openList = extra; if(v==='shop')
 
 function renderHome(){
   const first = (user.displayName||'').split(' ')[0];
-  const now = all().filter(i=>!i.done && i.need==='now' && i.list!=='gifts').length;
+  const now = all().filter(i=>!i.done && i.need==='now' && i.list!=='gifts' && i.list!=='wish').length;
   const shopCounts = SHOPS.map(s => [s, forShop(s).filter(i=>!i.done).length]).filter(x=>x[1]);
   $('#v-home').innerHTML = `<div class="home"><div>
     <p class="hello">Hey ${esc(first||'there')} ✿</p>
@@ -120,7 +121,7 @@ function renderHome(){
     ${staplesHTML()}
     <h2 class="sec">Lists</h2>
     <div class="tiles">${LISTS.map(l => { const items = itemsIn(l.id), left = items.filter(i=>!i.done).length;
-      return `<button type="button" class="tile c-${l.pat}" data-list="${l.id}"><span class="te">${l.e}</span><span><b>${esc(l.n)}</b><br><span class="tc">${left ? left+(l.custom && !l.shop ? ' to do' : ' to get') : 'nothing yet'}</span></span>${l.secret?'<span class="lock" aria-label="Secret">🔒</span>':''}</button>`; }).join('')}
+      return `<button type="button" class="tile c-${l.pat}" data-list="${l.id}"><span class="te">${l.e}</span><span><b>${esc(l.n)}</b><br><span class="tc">${left ? left+(l.id==='wish' ? ' saved' : l.custom && !l.shop ? ' to do' : ' to get') : 'nothing yet'}</span></span>${l.secret?'<span class="lock" aria-label="Secret">🔒</span>':''}</button>`; }).join('')}
       <button type="button" class="tile tile-new" id="newList"><span class="te">＋</span><span><b>New list</b><br><span class="tc">make your own</span></span></button></div>
   </div><aside class="side">
     <div class="panel"><h2 class="sec" style="margin-top:0">Out and about? Shop by store</h2>
@@ -148,6 +149,7 @@ function trolley(items){ const d = items.filter(i=>i.done); return d.length ? `<
 
 function renderList(){
   const l = LISTS.find(x=>x.id===openList) || LISTS[0], items = itemsIn(l.id), open = items.filter(i=>!i.done);
+  if(l.id==='wish') return renderWish(l);
   let body = '';
   if(l.id==='groceries'){ const used = [...new Set(open.map(aisleFor))], ais = [...AISLE_ORDER, ...used.filter(a => !AISLE_ORDER.includes(a))];
     body = ais.map(a => groupHTML(`${aisleIcon(a)} ${esc(a)}`, open.filter(i=>aisleFor(i)===a))).join(''); }
@@ -308,7 +310,7 @@ document.addEventListener('click', e => {
   if(d.go){ return go(d.go); }
   if(d.shop){ return go('shop', d.shop); }
   if(d.tick){ return toggle(d.tick); }
-  if(d.edit){ return editSheet(d.edit); }
+  if(d.edit){ const it = all().find(i=>i.id===d.edit); return it && it.list==='wish' ? wishSheet(d.edit) : editSheet(d.edit); }
   if(d.staple){ addItem(d.staple); toast('Added ✓'); return; }
   if(d.sizes){ return go('sizes'); }
 });
@@ -318,6 +320,191 @@ function addFromLink(){
   const q = new URLSearchParams(location.search), add = q.get('add');
   if(add){ add.split(/,|\band\b/).map(s=>s.trim()).filter(Boolean).forEach(x => addItem(x, {list:q.get('list')||'groceries'})); toast('Added from Siri ✓'); history.replaceState(null,'',location.pathname); }
 }
+
+/* =====================================================================
+   WISHLIST: save a link instead of buying on impulse, wait, then decide.
+   Private to each person. Arrives from the share sheet (iPhone Shortcut),
+   the bookmark button, or Android's share menu (?wish=link&title=…).
+   ===================================================================== */
+const WISH_CATS = [['Home','🏡'],['Clothes & beauty','👗'],['Kids','🧸'],['Garden & outdoor','🌿'],['Tech','🎧'],['Books & hobbies','📚'],['Experiences','🎟️'],['Other','✨']];
+let WISH = {wait:7, cats:WISH_CATS.map(c=>c[0]), icons:{}, letGo:{n:0, saved:0}, bought:0};
+const wishIcon = c => WISH.icons[c] || (WISH_CATS.find(x=>x[0]===c)||['','✨'])[1];
+function saveWishMeta(){ F.put('~shop_meta', {id:'wish', ...WISH}).catch(()=>{}); }
+const daysSince = t => Math.floor((Date.now() - (t||Date.now())) / 864e5);
+const money = n => '$' + (Math.round(n*100)/100).toLocaleString('en-AU', {minimumFractionDigits: n % 1 ? 2 : 0});
+
+// A tidy name from the page title or, failing that, the web address
+function wishTitle(url, title){
+  let t = String(title||'').trim();
+  if(t){ const parts = t.split(/\s+[|\-–—:]\s+/).map(x=>x.trim()).filter(Boolean); t = parts.sort((a,b)=>b.length-a.length)[0] || t;
+    if(/^(home|shop|kmart|target|big w|ikea|bunnings)$/i.test(t)) t = ''; }
+  if(!t && url){ try{ const u = new URL(url), segs = u.pathname.split('/').filter(Boolean);
+      const seg = segs.reverse().find(x => /[a-z]{3,}/i.test(x) && !/^(p|product|products|dp|item|shop|en-au|au)$/i.test(x)) || u.hostname.replace(/^www\./,'');
+      t = decodeURIComponent(seg).replace(/\.(html?|aspx|php)$/i,'').replace(/[-_+]+/g,' ').replace(/\b\d{5,}\b/g,'').replace(/\s+/g,' ').trim(); }catch(e){} }
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : 'New wishlist item';
+}
+// A best guess at the category, from the words and the shop
+function guessWishCat(url, title){
+  const s = (String(title)+' '+String(url)).toLowerCase(), host = (()=>{ try{ return new URL(url).hostname; }catch(e){ return ''; } })();
+  const words = [['Kids',/\b(kids?|toddler|baby|babies|toy|toys|girls?|boys?|nursery|lego|puzzle|school)\b/],
+    ['Clothes & beauty',/\b(dress|top|tee|shirt|jeans|pants|skirt|shoes?|sneakers?|boots?|jacket|coat|knit|bag|handbag|earrings?|necklace|skincare|serum|moisturi[sz]er|makeup|lipstick|perfume|fragrance|activewear|leggings|swim|bathers)\b/],
+    ['Garden & outdoor',/\b(plants?|seeds?|garden|pots?|planter|hose|roses?|bulbs?|outdoor|bbq|lawn|trellis)\b/],
+    ['Tech',/\b(phone|iphone|ipad|headphones?|airpods|charger|cable|camera|speaker|laptop|watch|kindle|tv)\b/],
+    ['Books & hobbies',/\b(book|books|novel|bible|journal|paint|paints|craft|yarn|crochet|knitting|puzzle|stationery|planner|pens?)\b/],
+    ['Experiences',/\b(tickets?|class|course|workshop|voucher|getaway|stay|retreat)\b/],
+    ['Home',/\b(lamp|rug|vase|cushion|throw|storage|basket|chair|table|desk|shelf|shelves|bed|bedding|linen|sheets?|towels?|candle|mirror|frame|art|print|kitchen|mug|plates?|bowls?|cookware|organi[sz]er|hooks?|curtains?|blinds?)\b/]];
+  const hit = words.find(([c,re]) => re.test(s)); if(hit) return hit[0];
+  const shops = [['Home',/kmart|target|bigw|ikea|adairs|freedom|templeandwebster|westelm|potterybarn|myer|davidjones|zarahome|hmhome|kmart/],
+    ['Clothes & beauty',/theiconic|cottonon|uniqlo|zara|hm\.com|countryroad|seedheritage|witchery|lululemon|aritzia|mecca|sephora|priceline|adorebeauty|bonds|showpo|princesspolly/],
+    ['Kids',/babybunting|toyworld|kidstuff|purebaby|nature-?baby/],
+    ['Garden & outdoor',/bunnings|diggers|gardenexpress|tesselaar|fothergill|eumundiroses|mitre10/],
+    ['Tech',/jbhifi|apple\.com|harveynorman|thegoodguys|officeworks|dick-?smith/],
+    ['Books & hobbies',/booktopia|dymocks|qbd|koorong|spotlight|lincraft|riotstores/]];
+  const h = shops.find(([c,re]) => re.test(host)); return h ? h[0] : 'Other';
+}
+function shopFromUrl(url){ try{ const h = new URL(url).hostname.replace(/^www\./,'').split('.')[0]; return h.charAt(0).toUpperCase()+h.slice(1); }catch(e){ return ''; } }
+
+function renderWish(l){
+  const items = itemsIn('wish').filter(i=>!i.done), filter = renderWish.filter || 'all';
+  const ready = i => daysSince(i.at) >= WISH.wait;
+  const shown = items.filter(i => filter==='all' || (filter==='ready' && ready(i)) || i.kind===filter);
+  const cats = [...WISH.cats, ...new Set(shown.map(i=>i.wcat).filter(c => c && !WISH.cats.includes(c)))];
+  const row = i => { const left = WISH.wait - daysSince(i.at);
+    return `<div class="wrow"><button type="button" class="it" data-edit="${i.id}"><b>${esc(i.text)}</b><span>${[i.kind==='need' ? '<span class="kind need">Need</span>' : i.kind==='want' ? '<span class="kind want">Want</span>' : '', i.price ? money(+i.price) : '', i.link ? esc(shopFromUrl(i.link)) : '', left > 0 ? `⏳ ${left} day${left===1?'':'s'} to wait` : '<b class="readyt">✅ Ready to decide</b>'].filter(Boolean).join(' · ')}</span>${i.note?`<span class="nt">${esc(i.note)}</span>`:''}</button>
+      ${i.link ? `<a class="lk" href="${esc(i.link)}" target="_blank" rel="noopener" aria-label="Open link for ${esc(i.text)}">🔗</a>` : '<span></span>'}
+      ${left <= 0 ? `<div class="wdecide"><span class="note">Still want it?</span><button type="button" class="pill" data-wbuy="${i.id}">🛒 Yes, buy it</button><button type="button" class="pill" data-wgo="${i.id}">👋 Let it go</button></div>` : ''}</div>`; };
+  const nReady = items.filter(ready).length;
+  $('#v-list').innerHTML = `<div class="bar"><button type="button" class="back" data-go="home">← Lists</button></div>
+    <header class="lhead c-${l.pat}"><span class="te">${l.e}</span><div><h1>${esc(l.n)}</h1><p>${esc(l.sub)}</p></div></header>
+    <p class="secret">🔒 Only you can see your wishlist. Things wait ${WISH.wait === 2 ? '2 days' : WISH.wait === 30 ? '30 days' : 'a week'} before it asks “still want it?”</p>
+    <form class="quick" id="wishForm" autocomplete="off"><label class="sr" for="wa">Add to your wishlist</label><input id="wa" placeholder="Paste a link or type an idea…"><button class="btn" type="submit">Add</button></form>
+    <div class="chips" style="margin:4px 0 2px">${[['all','All'],['ready',`Ready to decide${nReady?` (${nReady})`:''}`],['need','Needs'],['want','Wants']].map(([k,n]) => `<button type="button" class="pill" data-wfilter="${k}" aria-pressed="${filter===k}">${n}</button>`).join('')}</div>
+    ${shown.length ? `<div class="groups">${cats.map(c => { const its = shown.filter(i => (i.wcat||'Other')===c); return its.length ? `<div class="grp-wrap"><h3 class="grp">${wishIcon(c)} ${esc(c)}</h3><div class="card">${its.sort((a,b)=>(a.at||0)-(b.at||0)).map(row).join('')}</div></div>` : ''; }).join('')}</div>`
+      : `<p class="empty">${items.length ? 'Nothing here for this filter.' : 'Nothing saved yet. Next time something catches your eye, save it here instead of buying it straight away ✨'}</p>`}
+    ${WISH.letGo.n ? `<p class="note" style="text-align:center;margin-top:18px">🌱 You’ve let go of ${WISH.letGo.n} thing${WISH.letGo.n===1?'':'s'}${WISH.letGo.saved ? `, ${money(WISH.letGo.saved)} not spent` : ''}.</p>` : ''}
+    <div class="panel" style="margin-top:18px"><h2 class="sec" style="margin-top:0">Settings</h2>
+      <p class="note" style="margin:0 0 6px">Wait before it asks “still want it?”</p><div class="chips">${[[2,'2 days'],[7,'1 week'],[30,'30 days']].map(([d,n]) => `<button type="button" class="pill" data-wwait="${d}" aria-pressed="${WISH.wait===d}">${n}</button>`).join('')}</div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px"><button type="button" class="link" id="wishInstall">📲 Save from your phone’s Share button</button><button type="button" class="link" id="wishCats">🏷️ Edit categories</button></div></div>`;
+  $('#wishForm').onsubmit = e => { e.preventDefault(); const v = $('#wa').value.trim(); if(!v) return; $('#wa').value = '';
+    const url = (v.match(/https?:\/\/\S+/)||[])[0]; wishSheet(null, url ? {link:url, title:v.replace(url,'').trim()} : {title:v}); };
+  $('#v-list').querySelectorAll('[data-wfilter]').forEach(b => b.onclick = () => { renderWish.filter = b.dataset.wfilter; renderWish(l); });
+  $('#v-list').querySelectorAll('[data-wwait]').forEach(b => b.onclick = () => { WISH.wait = +b.dataset.wwait; saveWishMeta(); renderWish(l); toast('Saved ✓'); });
+  $('#v-list').querySelectorAll('[data-wbuy]').forEach(b => b.onclick = () => wishBuy(b.dataset.wbuy));
+  $('#v-list').querySelectorAll('[data-wgo]').forEach(b => b.onclick = () => wishLetGo(b.dataset.wgo));
+  $('#wishInstall').onclick = wishInstallSheet; $('#wishCats').onclick = wishCatsSheet;
+}
+function wishSheet(id, pre={}){
+  const it = id ? all().find(i=>i.id===id) : {text: wishTitle(pre.link, pre.title), link: pre.link||'', wcat: guessWishCat(pre.link||'', pre.title||''), kind:'', price:'', note: pre.note||''};
+  if(!it) return; let cat = it.wcat || 'Other', kind = it.kind || '';
+  const cats = [...new Set([...WISH.cats, cat])];
+  openSheet(id ? 'Wishlist item' : '✨ Save to your wishlist', `
+    <label class="l" for="w-t">What is it?</label><input class="f" id="w-t" value="${esc(it.text)}">
+    <p class="l">Is it a need or a want?</p>
+    <div class="g2"><button type="button" class="nwbtn" data-nw="need" aria-pressed="${kind==='need'}"><b>Need</b><span>It solves a real problem</span></button><button type="button" class="nwbtn" data-nw="want" aria-pressed="${kind==='want'}"><b>Want</b><span>It would be lovely</span></button></div>
+    <p class="l">Category ${!id ? '<span class="note" style="text-transform:none;letter-spacing:0">(my best guess, change it if needed)</span>' : ''}</p>
+    <div class="chips">${cats.map(c => `<button type="button" class="pill" data-wc="${esc(c)}" aria-pressed="${c===cat}">${wishIcon(c)} ${esc(c)}</button>`).join('')}<button type="button" class="pill" data-wc="__new">＋ New</button></div>
+    <div class="g2"><div><label class="l" for="w-p">Price (optional)</label><input class="f" id="w-p" inputmode="decimal" value="${esc(it.price||'')}" placeholder="$"></div><div><label class="l" for="w-k">Link</label><input class="f" id="w-k" type="url" value="${esc(it.link||'')}" placeholder="https://…"></div></div>
+    <label class="l" for="w-n">Why I want it (optional)</label><input class="f" id="w-n" value="${esc(it.note||'')}" placeholder="e.g. for the reading nook">
+    ${id ? `<p class="note">Saved ${daysSince(it.at)===0 ? 'today' : daysSince(it.at)===1 ? 'yesterday' : daysSince(it.at)+' days ago'}.</p>` : ''}
+    <div class="g2" style="margin-top:14px"><button class="btn" id="w-save" type="button">${id ? 'Save' : 'Save to wishlist'}</button>${id ? '<button class="btn line" id="w-del" type="button">Delete</button>' : ''}</div>
+    ${id ? `<div class="g2" style="margin-top:8px"><button class="btn line" id="w-buy" type="button">🛒 Buy it now</button><button class="btn line" id="w-go" type="button">👋 Let it go</button></div>` : ''}`, b => {
+    b.querySelectorAll('[data-nw]').forEach(x => x.onclick = () => { kind = x.dataset.nw; b.querySelectorAll('[data-nw]').forEach(y => y.setAttribute('aria-pressed', String(y===x))); });
+    b.querySelectorAll('[data-wc]').forEach(x => x.onclick = () => {
+      if(x.dataset.wc==='__new'){ const n = (prompt('Name the new category')||'').trim(); if(!n) return; if(!WISH.cats.includes(n)){ WISH.cats.splice(Math.max(0, WISH.cats.indexOf('Other')), 0, n); WISH.icons[n] = '🏷️'; saveWishMeta(); }
+        cat = n; const nb = document.createElement('button'); nb.type='button'; nb.className='pill'; nb.dataset.wc=n; nb.textContent = '🏷️ '+n; x.before(nb); nb.onclick = () => { cat = n; b.querySelectorAll('[data-wc]').forEach(y => y.setAttribute('aria-pressed', String(y===nb))); }; nb.click(); return; }
+      cat = x.dataset.wc; b.querySelectorAll('[data-wc]').forEach(y => y.setAttribute('aria-pressed', String(y===x))); });
+    b.querySelector('#w-save').onclick = () => {
+      if(!kind){ toast('Choose need or want first 🙂'); return; }
+      const v = k => b.querySelector(k).value.trim(), price = v('#w-p').replace(/[^\d.]/g,'');
+      const data = {text: v('#w-t') || it.text, link: v('#w-k'), wcat: cat, kind, price: price || undefined, note: v('#w-n') || undefined};
+      if(id){ const upd = {...it, ...data}; const i = mine.findIndex(x=>x.id===id); if(i>=0) mine[i] = {...mine[i], ...data}; save({...upd, _secret:true}); toast('Saved ✓'); }
+      else { const ni = {id:F.uid('w'), list:'wish', done:false, need:'sometime', at:Date.now(), by:(user && user.displayName || '').split(' ')[0], secret:true, ...data};
+        mine.push(ni); save({...ni, _secret:true}); toast(kind==='want' ? 'Saved. Let’s see if you still want it in a few days ✨' : 'Saved to your wishlist ✓'); }
+      closeSheet(); if(view==='list' && openList==='wish') render(); else go('list','wish');
+    };
+    const del = b.querySelector('#w-del'); if(del) del.onclick = () => { if(!confirm('Delete this from your wishlist?')) return; drop({...it, _secret:true}); mine = mine.filter(x=>x.id!==id); closeSheet(); render(); };
+    const bb = b.querySelector('#w-buy'); if(bb) bb.onclick = () => { closeSheet(); wishBuy(id); };
+    const gg = b.querySelector('#w-go'); if(gg) gg.onclick = () => { closeSheet(); wishLetGo(id); };
+  });
+}
+// "Yes, buy it": move it onto a shopping list
+const WISH_TO_LIST = {'Home':'home', 'Clothes & beauty':'clothes', 'Kids':'kids', 'Garden & outdoor':'bunnings'};
+function wishBuy(id){
+  const it = all().find(i=>i.id===id); if(!it) return;
+  const suggest = WISH_TO_LIST[it.wcat] || 'home', lists = LISTS.filter(l => l.id!=='wish');
+  openSheet('🛒 Add it to which list?', `<p class="note" style="margin-top:0">“${esc(it.text)}” moves off your wishlist and onto a shopping list${it.link ? ', with its link' : ''}.</p>
+    <div class="chips">${lists.map(l => `<button type="button" class="pill" data-wto="${l.id}" aria-pressed="${l.id===suggest}">${l.e} ${esc(l.n)}</button>`).join('')}</div>`, b =>
+    b.querySelectorAll('[data-wto]').forEach(x => x.onclick = () => {
+      const to = LISTS.find(l=>l.id===x.dataset.wto), me = PEOPLE.find(p => p.n === (user && user.displayName || '').split(' ')[0]);
+      const ni = {id:F.uid('s'), text:it.text, qty:'', list:to.id, done:false, need:'now', at:Date.now(), by:it.by, link:it.link||undefined, note:it.note||undefined, price:it.price||undefined};
+      if(to.id==='clothes' && me) ni.person = me.id;
+      if(to.id==='groceries') ni.aisle = aisleOf(it.text);
+      if(to.secret){ ni.secret = true; mine.push(ni); save({...ni, _secret:true}); } else { shared.push(ni); save(ni); }
+      drop({...it, _secret:true}); mine = mine.filter(m=>m.id!==id); WISH.bought = (WISH.bought||0) + 1; saveWishMeta();
+      closeSheet(); render(); toast(`Added to ${to.n} 🛒`);
+    }));
+}
+// "Let it go": remove it, and count what wasn't spent
+function wishLetGo(id){
+  const it = all().find(i=>i.id===id); if(!it) return;
+  drop({...it, _secret:true}); mine = mine.filter(m=>m.id!==id);
+  WISH.letGo = {n:(WISH.letGo.n||0) + 1, saved:(WISH.letGo.saved||0) + (+it.price || 0)}; saveWishMeta(); render();
+  toast('Let go 🌱 Well done for waiting.');
+}
+function wishCatsSheet(){
+  openSheet('🏷️ Wishlist categories', `<p class="note" style="margin-top:0">Rename or remove categories, or add your own.</p>
+    <div class="card">${WISH.cats.map((c,i) => `<div class="row-i" style="grid-template-columns:1fr auto auto"><span>${wishIcon(c)} ${esc(c)}</span><button type="button" class="pill" data-cren="${i}">Rename</button>${c==='Other' ? '<span></span>' : `<button type="button" class="pill" data-cdel="${i}">Remove</button>`}</div>`).join('')}</div>
+    <form class="quick" id="catAdd" style="margin-top:12px" autocomplete="off"><input id="catNew" placeholder="New category, e.g. Holidays" aria-label="New category"><button class="btn" type="submit">Add</button></form>`, b => {
+    b.querySelectorAll('[data-cren]').forEach(x => x.onclick = () => { const i = +x.dataset.cren, old = WISH.cats[i], n = (prompt('Rename category', old)||'').trim(); if(!n || n===old) return;
+      WISH.cats[i] = n; WISH.icons[n] = wishIcon(old); itemsIn('wish').filter(it=>it.wcat===old).forEach(it => { const m = mine.find(x=>x.id===it.id); if(m){ m.wcat = n; save({...m, _secret:true}); } }); saveWishMeta(); wishCatsSheet(); render(); });
+    b.querySelectorAll('[data-cdel]').forEach(x => x.onclick = () => { const i = +x.dataset.cdel, c = WISH.cats[i]; if(!confirm(`Remove “${c}”? Anything in it moves to Other.`)) return;
+      WISH.cats.splice(i,1); itemsIn('wish').filter(it=>it.wcat===c).forEach(it => { const m = mine.find(x=>x.id===it.id); if(m){ m.wcat = 'Other'; save({...m, _secret:true}); } }); saveWishMeta(); wishCatsSheet(); render(); });
+    b.querySelector('#catAdd').onsubmit = e => { e.preventDefault(); const n = b.querySelector('#catNew').value.trim(); if(!n || WISH.cats.includes(n)) return; WISH.cats.splice(Math.max(0, WISH.cats.indexOf('Other')), 0, n); WISH.icons[n] = '🏷️'; saveWishMeta(); wishCatsSheet(); render(); };
+  });
+}
+// The bookmark button and the iPhone share-sheet Shortcut
+const appUrl = () => location.origin + location.pathname;
+const wishBookmarklet = () => `javascript:(function(){var u='${appUrl().replace(/'/g,"\\'")}?wish='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title);var w=window.open(u,'_blank');if(!w)location.href=u;})();`;
+function copyText(t, okMsg){ (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(okMsg)).catch(() => { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); try{ document.execCommand('copy'); toast(okMsg); }catch(e){ toast('Couldn’t copy. Press and hold to copy instead.'); } ta.remove(); }); }
+function wishInstallSheet(){
+  const shortcutText = appUrl() + '?wish=';
+  openSheet('📲 Save from anywhere', `
+    <h3 class="grp" style="margin-top:0">On your iPhone: the Share button</h3>
+    <p class="note" style="margin-top:0">iPhone home screen apps can’t appear in the Share menu by themselves, so a free Apple Shortcut does it. About 3 minutes, once.</p>
+    <ol class="steps">
+      <li>Open the <b>Shortcuts</b> app and tap <b>＋</b>.</li>
+      <li>Tap the name at the top and rename it <b>Add to Wishlist</b>.</li>
+      <li>Tap <b>ⓘ</b> (or the name’s menu), then turn on <b>Show in Share Sheet</b>. Tap <b>Any</b> at the top and choose only <b>URLs</b> and <b>Safari web pages</b>.</li>
+      <li>Add the action <b>URL Encode</b>. It uses the <b>Shortcut Input</b> automatically.</li>
+      <li>Add the action <b>Text</b>, paste the address below, then tap at the end and choose <b>URL Encoded Text</b>.<br><code class="cpy">${esc(shortcutText)}</code><button type="button" class="pill" id="cpyShort" style="margin-top:6px">Copy the address</button></li>
+      <li>Add the action <b>Open URLs</b>, then tap <b>Done</b>.</li>
+    </ol>
+    <p class="note">Then in Safari, the Kmart app or anywhere: <b>Share → Add to Wishlist</b>. (If it’s not in the list, scroll to <b>Edit Actions</b> and add it to your favourites.) It opens in Safari, so sign in there once.</p>
+    <h3 class="grp">On your computer: a bookmark button</h3>
+    <p class="note" style="margin-top:0">Drag this button to your bookmarks bar. On any shop page, click it to save the page to your wishlist.</p>
+    <a class="btn" href="${esc(wishBookmarklet())}" id="bmBtn" style="text-decoration:none;display:inline-block">✨ Wishlist</a>
+    <h3 class="grp">On your iPhone in Safari: a bookmark (optional)</h3>
+    <ol class="steps"><li>Tap <b>Copy the bookmark code</b> below.</li><li>In Safari, bookmark any page (Share → Add Bookmark), naming it <b>✨ Wishlist</b>.</li><li>Open your bookmarks, tap <b>Edit</b>, choose the new bookmark, and replace its address with the copied code.</li><li>On a product page, tap the address bar and choose <b>✨ Wishlist</b>.</li></ol>
+    <button type="button" class="pill" id="cpyBm">Copy the bookmark code</button>`, b => {
+    b.querySelector('#cpyShort').onclick = () => copyText(shortcutText, 'Address copied ✓');
+    b.querySelector('#cpyBm').onclick = () => copyText(wishBookmarklet(), 'Bookmark code copied ✓');
+    b.querySelector('#bmBtn').onclick = e => { e.preventDefault(); toast('Drag this button to your bookmarks bar rather than clicking it.'); };
+  });
+}
+// Arriving from the share sheet, the bookmark, or Android's share menu
+(function stashIncomingWish(){
+  const q = new URLSearchParams(location.search), text = q.get('text') || '';
+  const link = q.get('wish') || q.get('url') || (text.match(/https?:\/\/\S+/)||[])[0];
+  if(!link && !q.has('wish')) return;
+  try{ localStorage.setItem('ol-pending-wish', JSON.stringify({link: link||'', title: q.get('title') || text.replace(link||'','').trim(), at: Date.now()})); }catch(e){}
+  history.replaceState(null, '', location.pathname + '#list-wish');
+})();
+function takePendingWish(){
+  let p = null; try{ p = JSON.parse(localStorage.getItem('ol-pending-wish')||'null'); localStorage.removeItem('ol-pending-wish'); }catch(e){}
+  if(!p || Date.now() - p.at > 15*60000) return;
+  go('list','wish'); setTimeout(() => wishSheet(null, {link:p.link, title:p.title}), 150);
+}
+
 /* Items Thea listed in the Household chat (Nov 2026), added once on first open. */
 const PRELOAD = [
   ['T-shirts','clothes',{person:'thea'}],['Body suits','clothes',{person:'thea'}],['Gym towel','clothes',{person:'thea'}],['Training shoes','clothes',{person:'thea'}],['Under skirt','clothes',{person:'thea'}],
@@ -367,9 +554,11 @@ function start(){
     if(!u){ $('#gate').hidden = false; ['home','list','shop','sizes'].forEach(v => $('#v-'+v).hidden = true); return; }
     $('#gate').hidden = true; F.setOwner && F.setOwner(u.email);
     let firstLoad = true;
-    F.listen('shop_items', rows => { shared = rows; render(); if(firstLoad){ firstLoad = false; addFromLink(); preloadOnce().then(addHoneyDoOnce); } }, () => toast('Couldn’t load the lists. Check you’re signed in.'));
+    F.listen('shop_items', rows => { shared = rows; render(); if(firstLoad){ firstLoad = false; addFromLink(); takePendingWish(); preloadOnce().then(addHoneyDoOnce); } }, () => toast('Couldn’t load the lists. Check you’re signed in.'));
     F.listen('~shop_items', rows => { mine = rows; render(); }, () => {});
-    F.listen('~shop_meta', rows => { const l = rows.find(r => r.id==='lists'); CUSTOM_MINE = l ? (l.custom||[]) : []; rebuildLists(); render(); }, () => {});
+    F.listen('~shop_meta', rows => { const l = rows.find(r => r.id==='lists'); CUSTOM_MINE = l ? (l.custom||[]) : [];
+      const w = rows.find(r => r.id==='wish'); if(w) WISH = {...WISH, ...w, letGo:{n:0, saved:0, ...(w.letGo||{})}, icons:{...(w.icons||{})}, cats:(w.cats && w.cats.length ? w.cats : WISH.cats)};
+      rebuildLists(); render(); }, () => {});
     F.listen('shop_meta', rows => { const lists = rows.find(r => r.id==='lists'); CUSTOM_SHARED = lists ? (lists.custom||[]) : []; rebuildLists(); render(); const a = rows.find(r => r.id==='aisles'); if(a){ AISLE_ORDER = (a.order && a.order.length) ? a.order : DEFAULT_ORDER.slice(); AISLE_MAP = a.map || {}; AISLE_ICONS = a.icons || {}; render(); } }, () => {});
     F.listen('shop_sizes', rows => { sizes = Object.fromEntries(rows.map(r => [r.id, r])); if(view==='sizes') render(); }, () => {});
     const h = location.hash.slice(1); if(h.startsWith('list-')) go('list', h.slice(5)); else if(h.startsWith('shop-')) go('shop', decodeURIComponent(h.slice(5))); else go(h==='sizes'?'sizes':'home');
