@@ -64,11 +64,17 @@ main{max-width:1120px;margin:0 auto;padding:18px 20px 60px}
 .grp-wrap{break-inside:avoid;margin-bottom:6px}
 .grp{font-family:'Courier Prime',monospace;font-size:13px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:16px 0 6px;display:flex;gap:8px;align-items:center}
 .card{background:var(--card);border-radius:8px;padding:2px 14px;border:1px solid var(--line)} .card.dim{opacity:.7}
-.row-i{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)} .row-i:last-child{border-bottom:0}
+.row-i{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)} .row-i:last-child{border-bottom:0}
 .tick{width:24px;height:24px;border-radius:50%;border:2px solid var(--wine);background:transparent;color:var(--blush);font-weight:900;font-size:13px;line-height:1}
 .row-i.done .tick{background:var(--wine)} .row-i.done b{text-decoration:line-through;opacity:.55}
 .it{border:0;background:none;text-align:left;padding:0} .it b{display:block;font-size:15.5px;font-weight:600} .it span{display:block;font-size:12.5px;color:var(--muted)} .it .nt{font-style:italic}
 .lk{text-decoration:none;font-size:18px;padding:4px}
+.star{background:none;border:0;font-size:22px;line-height:1;padding:4px 2px 4px 6px;color:#C9A227;cursor:pointer;min-width:34px;min-height:34px}
+.row-i.starred{background:#FFF4CC;margin:0 -10px;padding-left:10px;padding-right:10px;border-radius:12px}
+.row-i.starred b{font-weight:900}
+.starbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:12px 0 0}
+.starbar .pill[aria-pressed="true"]{background:#FFE9A3;border-color:#C9A227}
+.starhint{margin:10px 0 0;font-size:13px;opacity:.75}
 .sizes{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:8px} .sizes label{display:flex;flex-direction:column;font-size:12px;font-weight:700;color:var(--muted)}
 .sizes input{border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--paper);font-size:16px;color:var(--ink);margin-top:3px}
 .sheet{position:fixed;inset:0;z-index:60;background:rgba(74,22,34,.45);display:flex;align-items:flex-end;justify-content:center}

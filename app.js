@@ -93,6 +93,13 @@ function addItem(text, extraIn={}){ let extra = {...extraIn};
 function toggle(id){ const it = all().find(i=>i.id===id); if(!it) return; it.done = !it.done; it.doneAt = it.done ? Date.now() : null;
   const arr = it._secret ? mine : shared; const i = arr.findIndex(x=>x.id===id); if(i>=0) arr[i] = {...arr[i], done:it.done, doneAt:it.doneAt};
   save(it); render(); }
+/* ---------- Stars: pick out what to grab on this trip ---------- */
+function toggleStar(id){ const it = all().find(i=>i.id===id); if(!it) return; it.star = !it.star;
+  const arr = it._secret ? mine : shared; const i = arr.findIndex(x=>x.id===id); if(i>=0) arr[i] = {...arr[i], star:it.star};
+  save(it); render(); }
+function clearStars(items){ items.filter(i=>i.star).forEach(it => { it.star = false; const arr = it._secret ? mine : shared, k = arr.findIndex(x=>x.id===it.id); if(k>=0) arr[k] = {...arr[k], star:false}; save(it); });
+  starOnly[openList] = false; render(); toast('Stars cleared ✓'); }
+const starOnly = {};   // per list: show only the starred items
 function clearTicked(items){ items.filter(i=>i.done).forEach(drop); toast('Cleared ✓'); }
 
 /* =====================================================================
@@ -140,16 +147,19 @@ function staplesHTML(){
 function itemRow(i, opts={}){
   const today = new Date().toISOString().slice(0,10), dueTxt = i.due ? `<span style="color:${i.due < today && !i.done ? '#C0392B' : 'inherit'}">${i.due < today && !i.done ? 'overdue · ' : 'due '}${new Date(i.due+'T00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'})}</span>` : '';
   const meta = [i.qty ? `×${esc(i.qty)}` : '', opts.showList ? esc((LISTS.find(l=>l.id===i.list)||{n:''}).n) : '', i.person ? esc((PEOPLE.find(p=>p.id===i.person)||{n:i.person}).n) : '', i.forWho ? 'for '+esc(i.forWho) : '', i.size ? 'size '+esc(i.size) : '', i.price ? '$'+esc(i.price) : '', i.need==='sometime' ? 'sometime' : '', (i.shops||[]).length && !opts.hideShops ? esc(i.shops.join(', ')) : ''].filter(Boolean).join(' · ');
-  return `<div class="row-i ${i.done?'done':''}"><button type="button" class="tick" data-tick="${i.id}" aria-pressed="${!!i.done}" aria-label="${i.done?'Untick':'Tick'} ${esc(i.text)}">${i.done?'✓':''}</button>
+  return `<div class="row-i ${i.done?'done':''} ${i.star && !i.done?'starred':''}"><button type="button" class="tick" data-tick="${i.id}" aria-pressed="${!!i.done}" aria-label="${i.done?'Untick':'Tick'} ${esc(i.text)}">${i.done?'✓':''}</button>
     <button type="button" class="it" data-edit="${i.id}"><b>${esc(i.text)}${i._secret?' <span aria-label="Secret">🔒</span>':''}</b>${meta?`<span>${meta}</span>`:''}${i.note?`<span class="nt" style="white-space:pre-line">${esc(i.note)}</span>`:''}${dueTxt?`<span>${dueTxt}</span>`:''}</button>
-    ${i.link ? `<a class="lk" href="${esc(i.link)}" target="_blank" rel="noopener" aria-label="Open link for ${esc(i.text)}">🔗</a>` : ''}</div>`;
+    ${i.link ? `<a class="lk" href="${esc(i.link)}" target="_blank" rel="noopener" aria-label="Open link for ${esc(i.text)}">🔗</a>` : ''}${i.done ? '' : `<button type="button" class="star" data-star="${i.id}" aria-pressed="${!!i.star}" aria-label="${i.star?'Unstar':'Star'} ${esc(i.text)}">${i.star?'★':'☆'}</button>`}</div>`;
 }
 function groupHTML(title, items, opts){ return items.length ? `<div class="grp-wrap"><h3 class="grp">${title}</h3><div class="card">${items.map(i=>itemRow(i, opts)).join('')}</div></div>` : ''; }
 function trolley(items){ const d = items.filter(i=>i.done); return d.length ? `<h3 class="grp">In the trolley 🛒 <button type="button" class="link" id="clearT">Clear ${d.length}</button></h3><div class="card dim">${d.map(i=>itemRow(i)).join('')}</div>` : ''; }
 
 function renderList(){
-  const l = LISTS.find(x=>x.id===openList) || LISTS[0], items = itemsIn(l.id), open = items.filter(i=>!i.done);
+  const l = LISTS.find(x=>x.id===openList) || LISTS[0], items = itemsIn(l.id), allOpen = items.filter(i=>!i.done);
   if(l.id==='wish') return renderWish(l);
+  const starred = allOpen.filter(i=>i.star), onlyStars = !!starOnly[l.id] && starred.length > 0;
+  const open = onlyStars ? starred : allOpen;
+  const starBar = starred.length ? `<div class="starbar"><button type="button" class="pill" id="starOnly" aria-pressed="${onlyStars}">${onlyStars ? '★ Showing starred only' : '★ Just the starred'} (${starred.length})</button>${onlyStars ? `<button type="button" class="link" id="starAll">Show everything (${allOpen.length})</button>` : ''}<button type="button" class="link" id="starClear">Clear stars</button></div>` : (allOpen.length ? '<p class="note starhint">Tip: tap ☆ to star what you’re grabbing on this trip.</p>' : '');
   let body = '';
   if(l.id==='groceries'){ const used = [...new Set(open.map(aisleFor))], ais = [...AISLE_ORDER, ...used.filter(a => !AISLE_ORDER.includes(a))];
     body = ais.map(a => groupHTML(`${aisleIcon(a)} ${esc(a)}`, open.filter(i=>aisleFor(i)===a))).join(''); }
@@ -164,12 +174,15 @@ function renderList(){
     <form class="quick" id="laForm" autocomplete="off"><label class="sr" for="la">Add to ${esc(l.n)}</label><input id="la" placeholder="${l.id==='gifts'?'Gift idea…':'Add an item…'}">${l.id==='clothes'||l.id==='kids' ? `<select id="lp" aria-label="Who for">${(l.id==='kids'?PEOPLE.filter(p=>['thomas','belle'].includes(p.id)):PEOPLE).map(p=>`<option value="${p.id}">${p.e} ${p.n}</option>`).join('')}</select>` : ''}${l.id==='gifts' ? '<input id="lw" placeholder="For…" style="max-width:110px">' : ''}<button class="btn" type="submit">Add</button></form>
     ${l.id==='clothes' ? '<button type="button" class="link" data-go="sizes" style="margin:6px 0 0">👟 Everyone’s sizes</button>' : ''}
     ${l.id==='groceries' ? '<div style="display:flex;gap:16px;flex-wrap:wrap;margin:6px 0 0"><button type="button" class="link" id="arrangeAisles">↕︎ Arrange and add aisles</button><a class="link" href="/mealplanner/#shop" style="text-decoration:none">🍽️ Meal planner list ›</a></div>' : ''}
-    ${body ? `<div class="groups">${body}</div>` : '<p class="empty">Nothing here yet. Add the first thing above ✨</p>'}${trolley(items)}`;
+    ${starBar}${body ? `<div class="groups">${body}</div>` : '<p class="empty">Nothing here yet. Add the first thing above ✨</p>'}${trolley(items)}`;
   $('#laForm').onsubmit = e => { e.preventDefault(); const v = $('#la').value; if(!v.trim()) return;
     const extra = {list:l.id}; const lp = $('#lp'); if(lp) extra.person = lp.value; const lw = $('#lw'); if(lw && lw.value.trim()) extra.forWho = lw.value.trim();
     if(extra.person && sizes[extra.person] && l.id==='clothes'){ /* size filled in from the item sheet */ }
     addItem(v, extra); $('#la').value=''; $('#la').focus(); };
   const ct = $('#clearT'); if(ct) ct.onclick = () => clearTicked(items);
+  const so = $('#starOnly'); if(so) so.onclick = () => { starOnly[l.id] = !onlyStars; render(); };
+  const sa = $('#starAll'); if(sa) sa.onclick = () => { starOnly[l.id] = false; render(); };
+  const sc = $('#starClear'); if(sc) sc.onclick = () => clearStars(allOpen);
   const ar = $('#arrangeAisles'); if(ar) ar.onclick = aislesSheet;
   const el = $('#editList'); if(el) el.onclick = () => listSheet(l.id);
 }
@@ -310,6 +323,7 @@ document.addEventListener('click', e => {
   if(d.go){ return go(d.go); }
   if(d.shop){ return go('shop', d.shop); }
   if(d.tick){ return toggle(d.tick); }
+  if(d.star){ return toggleStar(d.star); }
   if(d.edit){ const it = all().find(i=>i.id===d.edit); return it && it.list==='wish' ? wishSheet(d.edit) : editSheet(d.edit); }
   if(d.staple){ addItem(d.staple); toast('Added ✓'); return; }
   if(d.sizes){ return go('sizes'); }
