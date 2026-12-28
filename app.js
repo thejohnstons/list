@@ -100,6 +100,12 @@ function toggleStar(id){ const it = all().find(i=>i.id===id); if(!it) return; it
 function clearStars(items){ items.filter(i=>i.star).forEach(it => { it.star = false; const arr = it._secret ? mine : shared, k = arr.findIndex(x=>x.id===it.id); if(k>=0) arr[k] = {...arr[k], star:false}; save(it); });
   starOnly[openList] = false; render(); toast('Stars cleared ✓'); }
 const starOnly = {};   // per list: show only the starred items
+// Star something as you add it (asked 27 Dec 2026): tap ☆ next to Add. It goes back to ☆ after each item.
+let addStar = false;
+const takeAddStar = () => { const v = addStar; addStar = false; return v; };
+function wireAddStar(sel){ const b = $(sel); if(!b) return;
+  b.onmousedown = e => e.preventDefault();   // keeps the keyboard up
+  b.onclick = () => { addStar = !addStar; b.textContent = addStar ? '★' : '☆'; b.setAttribute('aria-pressed', addStar); }; }
 function clearTicked(items){ const d = items.filter(i=>i.done), st = d.filter(i=>i.standing); d.filter(i=>!i.standing).forEach(drop); st.forEach(comeBack);
   toast(st.length ? `Cleared ✓ ${st.length} always-on item${st.length===1?'':'s'} back on the list 🔁` : 'Cleared ✓'); }
 /* ---------- Always-on items (asked for 11 Dec 2026) ----------
@@ -164,7 +170,7 @@ function renderHome(){
   $('#v-home').innerHTML = `<div class="home"><div>
     <p class="hello">Hey ${esc(first||'there')} ✿</p>
     <p class="sum">${now ? `${now} thing${now===1?'':'s'} to get soon` : 'All stocked up ✨'}</p>
-    <form class="quick" id="qaForm" autocomplete="off"><label class="sr" for="qa">Quick add to groceries</label><input id="qa" placeholder="Add to groceries… e.g. 2 milk"><button class="btn" type="submit">Add</button></form>
+    <form class="quick" id="qaForm" autocomplete="off"><label class="sr" for="qa">Quick add to groceries</label><input id="qa" placeholder="Add to groceries… e.g. 2 milk"><button type="button" class="qstar" id="qaStar" aria-pressed="${addStar}" aria-label="Star it as you add it" title="Star it as you add it">${addStar ? '★' : '☆'}</button><button class="btn" type="submit">Add</button></form>
     ${staplesHTML()}
     <h2 class="sec">Lists</h2>
     <div class="tiles">${LISTS.map(l => { const items = itemsIn(l.id), left = items.filter(i=>!i.done).length;
@@ -176,7 +182,8 @@ function renderHome(){
     <p class="note" style="margin:14px 0 0">Shared with Nathan, live. 🔒 Secret items and your Gifts list are only on your account.</p></div>
   </aside></div>`;
   $('#newList').onclick = () => listSheet(null);
-  $('#qaForm').onsubmit = e => { e.preventDefault(); const v = $('#qa').value; if(!v.trim()) return; addItem(v); $('#qa').value=''; $('#qa').focus(); toast('Added ✓'); };
+  wireAddStar('#qaStar');
+  $('#qaForm').onsubmit = e => { e.preventDefault(); const v = $('#qa').value; if(!v.trim()) return; const st = takeAddStar(); addItem(v, st ? {star:true} : {}); $('#qa').value=''; $('#qa').focus(); toast(st ? 'Added and starred ★' : 'Added ✓'); };
 }
 function staplesHTML(){
   const st = Object.entries(local.get('staples', {})).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
@@ -211,14 +218,16 @@ function renderList(){
     <header class="lhead c-${l.pat}"><span class="te">${l.e}</span><div><h1>${esc(l.n)}</h1><p>${esc(l.sub)}</p></div></header>
     ${l.secret ? `<p class="secret">🔒 Only you can see this list.${l.id==='gifts' ? ' Nathan has his own.' : ''}</p>` : ''}
     ${l.custom ? `<button type="button" class="link" id="editList" style="margin:8px 0 0">✏️ Edit list</button>` : ''}
-    <form class="quick" id="laForm" autocomplete="off"><label class="sr" for="la">Add to ${esc(l.n)}</label><input id="la" placeholder="${l.id==='gifts'?'Gift idea…':'Add an item…'}">${l.id==='clothes'||l.id==='kids' ? `<select id="lp" aria-label="Who for">${(l.id==='kids'?PEOPLE.filter(p=>['thomas','belle'].includes(p.id)):PEOPLE).map(p=>`<option value="${p.id}">${p.e} ${p.n}</option>`).join('')}</select>` : ''}${l.id==='gifts' ? '<input id="lw" placeholder="For…" style="max-width:110px">' : ''}<button class="btn" type="submit">Add</button></form>
+    <form class="quick" id="laForm" autocomplete="off"><label class="sr" for="la">Add to ${esc(l.n)}</label><input id="la" placeholder="${l.id==='gifts'?'Gift idea…':'Add an item…'}">${l.id==='clothes'||l.id==='kids' ? `<select id="lp" aria-label="Who for">${(l.id==='kids'?PEOPLE.filter(p=>['thomas','belle'].includes(p.id)):PEOPLE).map(p=>`<option value="${p.id}">${p.e} ${p.n}</option>`).join('')}</select>` : ''}${l.id==='gifts' ? '<input id="lw" placeholder="For…" style="max-width:110px">' : ''}<button type="button" class="qstar" id="laStar" aria-pressed="${addStar}" aria-label="Star it as you add it" title="Star it as you add it">${addStar ? '★' : '☆'}</button><button class="btn" type="submit">Add</button></form>
     ${l.id==='clothes' ? '<button type="button" class="link" data-go="sizes" style="margin:6px 0 0">👟 Everyone’s sizes</button>' : ''}
     ${l.id==='groceries' ? '<div style="display:flex;gap:16px;flex-wrap:wrap;margin:6px 0 0"><button type="button" class="link" id="arrangeAisles">↕︎ Arrange and add aisles</button><a class="link" href="/mealplanner/#shop" style="text-decoration:none">🍽️ Meal planner list ›</a></div>' : ''}
     ${starBar}${body ? `<div class="groups">${body}</div>` : '<p class="empty">Nothing here yet. Add the first thing above ✨</p>'}${trolley(items)}`;
   $('#laForm').onsubmit = e => { e.preventDefault(); const v = $('#la').value; if(!v.trim()) return;
     const extra = {list:l.id}; const lp = $('#lp'); if(lp) extra.person = lp.value; const lw = $('#lw'); if(lw && lw.value.trim()) extra.forWho = lw.value.trim();
     if(extra.person && sizes[extra.person] && l.id==='clothes'){ /* size filled in from the item sheet */ }
-    addItem(v, extra); $('#la').value=''; $('#la').focus(); };
+    const st = takeAddStar(); if(st) extra.star = true;
+    addItem(v, extra); $('#la').value=''; $('#la').focus(); if(st) toast('Added and starred ★'); };
+  wireAddStar('#laStar');
   const ct = $('#clearT'); if(ct) ct.onclick = () => clearTicked(items);
   const so = $('#starOnly'); if(so) so.onclick = () => { starOnly[l.id] = !onlyStars; render(); };
   const sa = $('#starAll'); if(sa) sa.onclick = () => { starOnly[l.id] = false; render(); };
